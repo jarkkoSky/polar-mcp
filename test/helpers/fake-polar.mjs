@@ -8,6 +8,15 @@
  */
 export const PHYSICAL_INFO = { weight: 72.5, height: 180, "maximum-heart-rate": 190 };
 
+/** Exercise exports, served only for the matching Accept header like Polar's API. */
+export const EXPORTS = {
+  fit: { mimeType: "application/octet-stream", body: new Uint8Array([0x0e, 0x10, 0xd9, 0x07, 0x00, 0xff, 0x2e, 0x46, 0x49, 0x54]) },
+  tcx: { mimeType: "application/vnd.garmin.tcx+xml", body: `<?xml version="1.0"?><TrainingCenterDatabase><Activities/></TrainingCenterDatabase>` },
+  gpx: { mimeType: "application/gpx+xml", body: `<?xml version="1.0"?><gpx version="1.1"><trk><name>Run</name></trk></gpx>` },
+};
+/** An exercise with no route or file: Polar answers 204 No Content. */
+export const EMPTY_EXERCISE_ID = "no-data";
+
 /**
  * @param {string | URL | Request} input
  * @param {RequestInit} [init]
@@ -36,6 +45,15 @@ export function fakePolarFetch(input, init = {}) {
     }
     if (txId && method === "PUT") return new Response(null, { status: 200 });
     if (path.includes("/physical-informations/")) return json(PHYSICAL_INFO);
+  }
+
+  const exportMatch = path.match(/^\/exercises\/([^/]+)\/(fit|tcx|gpx)$/);
+  if (exportMatch) {
+    const [, exerciseId, format] = exportMatch;
+    const { mimeType, body } = EXPORTS[format];
+    if (headers.get("accept") !== mimeType) return new Response("Not Acceptable", { status: 406 });
+    if (exerciseId === EMPTY_EXERCISE_ID) return new Response(null, { status: 204 });
+    return new Response(body, { status: 200, headers: { "Content-Type": mimeType } });
   }
 
   if (path.startsWith("/fail")) return new Response("boom", { status: 500 });

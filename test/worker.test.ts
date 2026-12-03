@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { fakePolarFetch, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
+import { EXPORTS, fakePolarFetch, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
 import { ALL_TOOLS, TOOL_ARGS, TOOL_CASES, USER_ID, describeToolArgs } from "./helpers/tool-cases.js";
 
 // `agents/mcp` needs the Workers runtime (Durable Objects). Replace McpAgent
@@ -63,6 +63,17 @@ describe("worker MCP server", () => {
     const result = await call(tool, args);
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(result.content[0].text)).toEqual({ method: "GET", path, auth: `Bearer ${TOKEN}` });
+  });
+
+  it("exercise exports reach the client as XML text and a base64 FIT resource", async () => {
+    const gpx = await call("get_exercise_gpx", { exerciseId: "abc" });
+    expect(gpx.content).toEqual([{ type: "text", text: EXPORTS.gpx.body }]);
+
+    const fit = await call("get_exercise_fit", { exerciseId: "abc" });
+    expect(fit.content[1]).toEqual({
+      type: "resource",
+      resource: { uri: "polar://exercises/abc/fit", mimeType: EXPORTS.fit.mimeType, blob: Buffer.from(EXPORTS.fit.body).toString("base64") },
+    });
   });
 
   it("get_physical_info returns the physical information from the transaction", async () => {

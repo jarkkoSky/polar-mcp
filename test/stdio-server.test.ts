@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
+import { EXPORTS, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
 import { ALL_TOOLS, TOOL_ARGS, TOOL_CASES, USER_ID, describeToolArgs } from "./helpers/tool-cases.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -51,6 +51,17 @@ describe("stdio MCP server", () => {
     const result = await call(tool, args);
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(result.content[0].text)).toEqual({ method: "GET", path, auth: `Bearer ${TOKEN}` });
+  });
+
+  it("exercise exports reach the client as XML text and a base64 FIT resource", async () => {
+    const gpx = await call("get_exercise_gpx", { exerciseId: "abc" });
+    expect(gpx.content).toEqual([{ type: "text", text: EXPORTS.gpx.body }]);
+
+    const fit = await call("get_exercise_fit", { exerciseId: "abc" });
+    expect(fit.content[1]).toEqual({
+      type: "resource",
+      resource: { uri: "polar://exercises/abc/fit", mimeType: EXPORTS.fit.mimeType, blob: Buffer.from(EXPORTS.fit.body).toString("base64") },
+    });
   });
 
   it("get_physical_info returns the physical information from the transaction", async () => {

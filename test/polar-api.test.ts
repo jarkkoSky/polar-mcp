@@ -4,11 +4,12 @@ import {
   POLAR_TOKEN_URL,
   executePolarTool,
   exchangeCodeForToken,
+  polarApiDownload,
   polarApiRequest,
   registerPolarUser,
 } from "../src/polar-api.js";
-import { fakePolarFetch, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
-import { ALL_TOOLS, TOOL_CASES, USER_ID } from "./helpers/tool-cases.js";
+import { EMPTY_EXERCISE_ID, EXPORTS, fakePolarFetch, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
+import { ALL_TOOLS, TOOL_CASES, USER_ID, textOf } from "./helpers/tool-cases.js";
 
 const TOKEN = "test-token";
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -19,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const parse = (r: { content: Array<{ text: string }> }) => JSON.parse(r.content[0].text);
+const parse = (r: { content: unknown }) => JSON.parse(textOf(r));
 
 describe("polarApiRequest", () => {
   it("sends the bearer token and parses JSON", async () => {
@@ -132,7 +133,7 @@ describe("executePolarTool", () => {
   it.each(["get_user_info", "get_physical_info"])("%s requires a user id", async (tool) => {
     const result = await executePolarTool(tool, {}, TOKEN);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/User ID is required/);
+    expect(textOf(result)).toMatch(/User ID is required/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -148,6 +149,66 @@ describe("executePolarTool", () => {
   it("rejects unknown tools", async () => {
     const result = await executePolarTool("nope", {}, TOKEN);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe("Error: Unknown tool: nope");
+    expect(textOf(result)).toBe("Error: Unknown tool: nope");
+  });
+});
+
+describe("polarApiDownload", () => {
+  it("asks for the given media type and returns the raw bytes", async () => {
+    const bytes = await polarApiDownload("/exercises/abc/fit", TOKEN, EXPORTS.fit.mimeType);
+    expect(bytes).toEqual(EXPORTS.fit.body);
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}`, Accept: EXPORTS.fit.mimeType });
+  });
+
+  it("returns null when Polar has no file", async () => {
+    await expect(polarApiDownload(`/exercises/${EMPTY_EXERCISE_ID}/gpx`, TOKEN, EXPORTS.gpx.mimeType)).resolves.toBeNull();
+  });
+
+  it("throws on HTTP errors, e.g. the wrong media type", async () => {
+    await expect(polarApiDownload("/exercises/abc/tcx", TOKEN, "application/json")).rejects.toThrow("Polar API error (406)");
+  });
+});
+
+describe("exercise exports", () => {
+  it.each(["tcx", "gpx"] as const)("get_exercise_%s returns the XML document as text", async (format) => {
+    const result = await executePolarTool(`get_exercise_${format}`, { exerciseId: "abc" }, TOKEN);
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toEqual([{ type: "text", text: EXPORTS[format].body }]);
+  });
+
+  it("get_exercise_fit returns the binary file as a base64 resource", async () => {
+    const result = await executePolarTool("get_exercise_fit", { exerciseId: "abc" }, TOKEN);
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toBe("FIT file for exercise abc (10 bytes), attached as a base64 resource.");
+    expect(result.content[1]).toEqual({
+      type: "resource",
+      resource: {
+        uri: "polar://exercises/abc/fit",
+        mimeType: "application/octet-stream",
+        blob: Buffer.from(EXPORTS.fit.body).toString("base64"),
+      },
+    });
+  });
+
+  it("encodes large FIT files correctly", async () => {
+    const big = new Uint8Array(200_000).map((_, i) => (i * 31) % 256);
+    fetchMock.mockResolvedValueOnce(new Response(big));
+    const result = await executePolarTool("get_exercise_fit", { exerciseId: "abc" }, TOKEN);
+    const resource = (result.content[1] as { resource: { blob: string } }).resource;
+    expect(Buffer.from(resource.blob, "base64")).toEqual(Buffer.from(big));
+  });
+
+  it.each(["fit", "tcx", "gpx"] as const)("get_exercise_%s explains when there is no file", async (format) => {
+    const result = await executePolarTool(`get_exercise_${format}`, { exerciseId: EMPTY_EXERCISE_ID }, TOKEN);
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toBe(`No ${format.toUpperCase()} data is available for exercise ${EMPTY_EXERCISE_ID}.`);
+  });
+
+  it("reports a missing exercise as an error", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+    const result = await executePolarTool("get_exercise_gpx", { exerciseId: "gone" }, TOKEN);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Error: Polar API error (404): Not found");
   });
 });
