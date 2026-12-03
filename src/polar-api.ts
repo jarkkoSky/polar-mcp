@@ -90,9 +90,19 @@ export const EXERCISE_EXPORT_FORMATS = {
 
 /**
  * Largest export returned to the client. A long session's TCX/GPX can be
- * several MB, which overflows MCP clients' tool-output limits.
+ * several MB, which overflows MCP clients' tool-output limits (Claude Code's
+ * default is about 25k tokens; 50 KB of XML is well under that).
  */
-export const MAX_EXPORT_BYTES = 100_000;
+export const MAX_EXPORT_BYTES = 50_000;
+const MAX_EXPORT_LABEL = `${MAX_EXPORT_BYTES / 1000} KB`;
+
+/** Polar's spec describes TCX as gzipped; undo it if the bytes are a gzip stream. */
+async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  // Copy into a plain ArrayBuffer-backed array, which Blob accepts.
+  const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
 
 type ExerciseExportFormat = keyof typeof EXERCISE_EXPORT_FORMATS;
 
@@ -123,16 +133,18 @@ async function exportExercise(
   }
 
   if (!binary) {
-    if (bytes.length <= MAX_EXPORT_BYTES) {
-      return { content: [{ type: "text", text: new TextDecoder().decode(bytes) }] };
+    const xml = await gunzipIfNeeded(bytes);
+    if (xml.length <= MAX_EXPORT_BYTES) {
+      return { content: [{ type: "text", text: new TextDecoder().decode(xml) }] };
     }
-    // Cut on a byte boundary; a split UTF-8 character at the end decodes to U+FFFD.
-    const head = new TextDecoder().decode(bytes.subarray(0, MAX_EXPORT_BYTES));
+    // `stream: true` drops a multi-byte character split by the cut instead of
+    // turning it into U+FFFD, so the text is at most MAX_EXPORT_BYTES of UTF-8.
+    const head = new TextDecoder().decode(xml.subarray(0, MAX_EXPORT_BYTES), { stream: true });
     return {
       content: [
         {
           type: "text",
-          text: `${label} file for exercise ${exerciseId} is ${bytes.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes, so the XML below is incomplete.`,
+          text: `${label} file for exercise ${exerciseId} is ${xml.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes, so the XML below is incomplete.`,
         },
         { type: "text", text: head },
       ],
@@ -391,7 +403,7 @@ export const POLAR_TOOLS = {
   get_exercise_fit: {
     name: "get_exercise_fit",
     description:
-      "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps. FIT is binary, so the file is returned as a base64-encoded resource; files over 100 KB are not attached.",
+      `Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps. FIT is binary, so the file is returned as a base64-encoded resource; files over ${MAX_EXPORT_LABEL} are not attached.`,
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -399,7 +411,7 @@ export const POLAR_TOOLS = {
   get_exercise_tcx: {
     name: "get_exercise_tcx",
     description:
-      "Download exercise data in TCX format. TCX (Training Center XML) is compatible with many fitness platforms like Garmin Connect and Strava. Files over 100 KB are truncated.",
+      `Download exercise data in TCX format. TCX (Training Center XML) is compatible with many fitness platforms like Garmin Connect and Strava. Files over ${MAX_EXPORT_LABEL} are truncated.`,
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -407,7 +419,7 @@ export const POLAR_TOOLS = {
   get_exercise_gpx: {
     name: "get_exercise_gpx",
     description:
-      "Download exercise GPS route in GPX format. GPX (GPS Exchange Format) contains the route/track data and can be used with mapping applications. Files over 100 KB are truncated.",
+      `Download exercise GPS route in GPX format. GPX (GPS Exchange Format) contains the route/track data and can be used with mapping applications. Files over ${MAX_EXPORT_LABEL} are truncated.`,
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
