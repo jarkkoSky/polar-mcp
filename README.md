@@ -79,6 +79,15 @@ After deploying, add the callback URL to your Polar app:
 https://YOUR-WORKER.workers.dev/callback
 ```
 
+#### Automatic deploys
+
+The `CI` GitHub Actions workflow deploys the worker on every push to `main`, after the tests pass. To enable it, add these repository secrets (Settings → Secrets and variables → Actions):
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token created from the "Edit Cloudflare Workers" template
+- `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account ID
+
+The deploy job runs in a GitHub environment named `production`, where you can add required reviewers if you want to approve each deploy. `POLAR_CLIENT_ID` and `POLAR_CLIENT_SECRET` stay in Cloudflare (set once with `wrangler secret put`); deploys don't change them.
+
 ### Option 2: Local (Claude Desktop)
 
 ```bash
