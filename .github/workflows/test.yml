@@ -27,7 +27,7 @@ jobs:
       # `npm ci` also runs the `prepare` script, which builds the stdio server.
       - run: npm ci
 
-      - name: Typecheck worker
-        run: npx tsc -p tsconfig.worker.json --noEmit
+      # Type-checks the worker and the tests (vitest itself does not).
+      - run: npm run typecheck
 
       - run: npm test

@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { fakePolarFetch, PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
-import { ALL_TOOLS, TOOL_CASES, USER_ID } from "./helpers/tool-cases.js";
+import { ALL_TOOLS, TOOL_ARGS, TOOL_CASES, USER_ID, describeToolArgs } from "./helpers/tool-cases.js";
 
-// `agents/mcp` and the OAuth provider need the Workers runtime. Replace them
-// with minimal stand-ins so MyMCP's tool registration can run in Node.
+// `agents/mcp` needs the Workers runtime (Durable Objects). Replace McpAgent
+// with a bare base class so MyMCP's tool registration can run in Node.
 vi.mock("agents/mcp", () => ({
   McpAgent: class {
     props?: unknown;
@@ -14,14 +14,11 @@ vi.mock("agents/mcp", () => ({
     }
   },
 }));
-vi.mock("@cloudflare/workers-oauth-provider", () => ({
-  default: class {},
-  AuthorizationError: class extends Error {},
-  CimdFetchError: class extends Error {},
-  authorizationErrorRedirect: () => "",
-}));
 
 const { MyMCP } = await import("../src/worker.js");
+type Agent = InstanceType<typeof MyMCP> & { props?: { accessToken: string; userId: number } };
+// The mocked McpAgent takes no constructor arguments (the real one needs ctx and env).
+const newAgent = () => new (MyMCP as unknown as new () => Agent)();
 
 const TOKEN = "worker-token";
 let client: Client;
@@ -29,7 +26,7 @@ const fetchMock = vi.fn(fakePolarFetch);
 
 beforeAll(async () => {
   vi.stubGlobal("fetch", fetchMock);
-  const agent = new MyMCP() as InstanceType<typeof MyMCP> & { props: unknown };
+  const agent = newAgent();
   agent.props = { accessToken: TOKEN, userId: USER_ID };
   await agent.init();
 
@@ -49,12 +46,17 @@ const call = async (name: string, args: Record<string, unknown>) =>
 
 describe("worker MCP server", () => {
   it("refuses to start without an authenticated user", async () => {
-    await expect(new MyMCP().init()).rejects.toThrow("without an authenticated Polar user");
+    await expect(newAgent().init()).rejects.toThrow("without an authenticated Polar user");
   });
 
   it("exposes every Polar tool", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(ALL_TOOLS);
+  });
+
+  it("advertises each tool's arguments with the right types and required flags", async () => {
+    const { tools } = await client.listTools();
+    expect(describeToolArgs(tools)).toEqual(TOOL_ARGS);
   });
 
   it.each(TOOL_CASES)("$tool $args -> $path", async ({ tool, args, path }) => {

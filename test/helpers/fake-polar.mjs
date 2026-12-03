@@ -8,8 +8,13 @@
  */
 export const PHYSICAL_INFO = { weight: 72.5, height: 180, "maximum-heart-rate": 190 };
 
+/**
+ * @param {string | URL | Request} input
+ * @param {RequestInit} [init]
+ * @returns {Response}
+ */
 export function fakePolarFetch(input, init = {}) {
-  const url = new URL(typeof input === "string" ? input : input.url);
+  const url = new URL(input instanceof Request ? input.url : input);
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   const path = url.pathname.replace(/^\/v3/, "") + url.search;
@@ -40,5 +45,5 @@ export function fakePolarFetch(input, init = {}) {
 
 /** Preload hook for child processes: `node --import ./test/helpers/fake-polar.mjs` */
 if (process.env.FAKE_POLAR_PRELOAD === "1") {
-  globalThis.fetch = async (input, init) => fakePolarFetch(input, init);
+  globalThis.fetch = /** @type {typeof fetch} */ (async (input, init) => fakePolarFetch(input, init));
 }

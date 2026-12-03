@@ -52,3 +52,56 @@ export const TOOL_CASES: ToolCase[] = [
 
 /** Every tool the servers are expected to expose. */
 export const ALL_TOOLS = [...new Set([...TOOL_CASES.map((c) => c.tool), "get_physical_info"])].sort();
+
+/**
+ * Each tool's arguments as advertised to MCP clients: type, with `?` when
+ * optional. Written out by hand on purpose, so that making an argument
+ * optional or changing its type fails a test.
+ */
+export const TOOL_ARGS: Record<string, Record<string, string>> = {
+  get_activity_samples: { date: "string?" },
+  get_activity_samples_range: { from: "string", to: "string" },
+  get_body_temperature: { from: "string?", to: "string?" },
+  get_cardio_load: { date: "string?" },
+  get_cardio_load_history: { period_type: "days|months", count: "number" },
+  get_cardio_load_range: { from: "string", to: "string" },
+  get_continuous_heart_rate: { date: "string" },
+  get_continuous_heart_rate_range: { from: "string", to: "string" },
+  get_daily_activity: { date: "string?" },
+  get_daily_activity_range: { from: "string", to: "string" },
+  get_exercise: { exerciseId: "string", samples: "boolean?", zones: "boolean?" },
+  get_exercise_fit: { exerciseId: "string" },
+  get_exercise_gpx: { exerciseId: "string" },
+  get_exercise_tcx: { exerciseId: "string" },
+  get_exercises: { samples: "boolean?", zones: "boolean?" },
+  get_nightly_recharge: { date: "string?" },
+  get_nightly_recharge_range: { from: "string", to: "string" },
+  get_physical_info: {},
+  get_skin_temperature: { from: "string?", to: "string?" },
+  get_sleep: { date: "string?" },
+  get_sleep_range: { from: "string", to: "string" },
+  get_sleepwise_alertness: { from: "string?", to: "string?" },
+  get_sleepwise_circadian_bedtime: { from: "string?", to: "string?" },
+  get_spo2: { from: "string?", to: "string?" },
+  get_user_info: {},
+};
+
+interface ListedTool {
+  name: string;
+  inputSchema: { properties?: Record<string, unknown>; required?: string[] };
+}
+
+/** Summarise listTools() output in the same shape as TOOL_ARGS. */
+export function describeToolArgs(tools: ListedTool[]): Record<string, Record<string, string>> {
+  return Object.fromEntries(
+    tools.map((tool) => {
+      const required = tool.inputSchema.required ?? [];
+      const props = Object.entries(tool.inputSchema.properties ?? {}).map(([name, raw]) => {
+        const schema = raw as { type?: string; enum?: string[] };
+        const type = schema.enum ? schema.enum.join("|") : String(schema.type);
+        return [name, required.includes(name) ? type : `${type}?`];
+      });
+      return [tool.name, Object.fromEntries(props)];
+    })
+  );
+}

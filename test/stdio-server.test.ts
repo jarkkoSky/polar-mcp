@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
-import { ALL_TOOLS, TOOL_CASES, USER_ID } from "./helpers/tool-cases.js";
+import { ALL_TOOLS, TOOL_ARGS, TOOL_CASES, USER_ID, describeToolArgs } from "./helpers/tool-cases.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const TOKEN = "stdio-token";
@@ -40,6 +40,11 @@ describe("stdio MCP server", () => {
   it("exposes every Polar tool", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(ALL_TOOLS);
+  });
+
+  it("advertises each tool's arguments with the right types and required flags", async () => {
+    const { tools } = await client.listTools();
+    expect(describeToolArgs(tools)).toEqual(TOOL_ARGS);
   });
 
   it.each(TOOL_CASES)("$tool $args -> $path", async ({ tool, args, path }) => {

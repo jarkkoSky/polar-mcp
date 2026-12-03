@@ -16,7 +16,8 @@
     "dev:worker": "wrangler dev",
     "prepare": "npm run build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.test.json"
   },
   "keywords": [
     "mcp",

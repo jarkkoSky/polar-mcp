@@ -1,25 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
+import { PolarHandler } from "../src/auth/polar-handler.js";
 import { fakePolarFetch } from "./helpers/fake-polar.mjs";
-
-// The real library imports `cloudflare:workers`, which only exists in the
-// Workers runtime. The handler only needs these three exports from it.
-vi.mock("@cloudflare/workers-oauth-provider", () => {
-  class AuthorizationError extends Error {
-    constructor(public description: string, public redirectTo?: string) {
-      super(description);
-    }
-  }
-  class CimdFetchError extends Error {}
-  return {
-    AuthorizationError,
-    CimdFetchError,
-    authorizationErrorRedirect: (req: { redirectUri: string; state: string }, error: string) =>
-      `${req.redirectUri}?error=${error}&state=${req.state}`,
-  };
-});
-
-const { PolarHandler } = await import("../src/auth/polar-handler.js");
-const { AuthorizationError, CimdFetchError } = await import("@cloudflare/workers-oauth-provider");
 
 const ORIGIN = "https://mcp.example";
 const clientRequest = { clientId: "c1", redirectUri: "https://client.example/cb", state: "client-state", scope: ["read"] };
@@ -87,7 +69,7 @@ describe("GET /authorize", () => {
   });
 
   it("shows a local error, without redirecting, for invalid requests", async () => {
-    oauth.parseAuthRequest.mockRejectedValueOnce(new AuthorizationError("Unknown client."));
+    oauth.parseAuthRequest.mockRejectedValueOnce(new AuthorizationError("invalid_request", { description: "Unknown client." }));
     const res = await request("/authorize?client_id=bad");
     expect(res.status).toBe(400);
     expect(res.headers.get("Location")).toBeNull();
@@ -95,14 +77,17 @@ describe("GET /authorize", () => {
   });
 
   it("redirects to the client when the library validated the redirect URI", async () => {
-    oauth.parseAuthRequest.mockRejectedValueOnce(new AuthorizationError("bad scope", "https://client.example/cb?error=invalid_scope"));
+    oauth.parseAuthRequest.mockRejectedValueOnce(new AuthorizationError("invalid_scope", { description: "bad scope", redirectUri: "https://client.example/cb", state: "s1" }));
     const res = await request("/authorize");
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("https://client.example/cb?error=invalid_scope");
+    const location = new URL(res.headers.get("Location")!);
+    expect(location.origin + location.pathname).toBe("https://client.example/cb");
+    expect(location.searchParams.get("error")).toBe("invalid_scope");
+    expect(location.searchParams.get("state")).toBe("s1");
   });
 
   it("does not leak details for client metadata fetch failures", async () => {
-    oauth.parseAuthRequest.mockRejectedValueOnce(new CimdFetchError("secret internals"));
+    oauth.parseAuthRequest.mockRejectedValueOnce(new CimdFetchError("https://client.example/meta.json", new Error("secret internals")));
     const res = await request("/authorize");
     expect(res.status).toBe(400);
     expect(await res.text()).toBe("This application could not be verified.");
@@ -131,7 +116,7 @@ describe("POST /authorize", () => {
     expect(oauth.denyConsent).not.toHaveBeenCalled();
   });
 
-  it.each([{ decision: "deny" }, {}])("denies consent for %o", async (fields) => {
+  it.each<Record<string, string>>([{ decision: "deny" }, {}])("denies consent for %o", async (fields) => {
     const res = await postForm({ handle: "consent-handle", ...fields });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe("https://client.example/cb?error=access_denied");
@@ -164,7 +149,7 @@ describe("GET /callback", () => {
   });
 
   it("validates state before doing anything else", async () => {
-    oauth.finishUpstream.mockRejectedValueOnce(new AuthorizationError("Invalid state."));
+    oauth.finishUpstream.mockRejectedValueOnce(new AuthorizationError("invalid_request", { description: "Invalid state." }));
     const res = await request("/callback?code=polar-code&state=forged");
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -174,7 +159,10 @@ describe("GET /callback", () => {
   it("sends access_denied back to the client when the user declines at Polar", async () => {
     const res = await request("/callback?error=access_denied&state=upstream-state");
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("https://client.example/cb?error=access_denied&state=client-state");
+    const location = new URL(res.headers.get("Location")!);
+    expect(location.origin + location.pathname).toBe("https://client.example/cb");
+    expect(location.searchParams.get("error")).toBe("access_denied");
+    expect(location.searchParams.get("state")).toBe("client-state");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
