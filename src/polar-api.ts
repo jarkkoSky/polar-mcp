@@ -77,12 +77,22 @@ export async function polarApiDownload(
   return bytes.length ? bytes : null;
 }
 
-/** Media types Polar serves exercise exports as (see Polar's accesslink-example-python). */
+/**
+ * Exercise export formats. `accept` is what we ask Polar for: the TCX/GPX
+ * types are the ones Polar's accesslink-example-python uses, and FIT accepts
+ * any type, as in Polar's OpenAPI spec. `mimeType` labels the returned file.
+ */
 export const EXERCISE_EXPORT_FORMATS = {
-  fit: { label: "FIT", mimeType: "application/octet-stream", binary: true },
-  tcx: { label: "TCX", mimeType: "application/vnd.garmin.tcx+xml", binary: false },
-  gpx: { label: "GPX", mimeType: "application/gpx+xml", binary: false },
+  fit: { label: "FIT", accept: "*/*", mimeType: "application/vnd.ant.fit", binary: true },
+  tcx: { label: "TCX", accept: "application/vnd.garmin.tcx+xml", mimeType: "application/vnd.garmin.tcx+xml", binary: false },
+  gpx: { label: "GPX", accept: "application/gpx+xml", mimeType: "application/gpx+xml", binary: false },
 } as const;
+
+/**
+ * Largest export returned to the client. A long session's TCX/GPX can be
+ * several MB, which overflows MCP clients' tool-output limits.
+ */
+export const MAX_EXPORT_BYTES = 100_000;
 
 type ExerciseExportFormat = keyof typeof EXERCISE_EXPORT_FORMATS;
 
@@ -104,21 +114,48 @@ async function exportExercise(
   format: ExerciseExportFormat,
   accessToken: string
 ): Promise<CallToolResult> {
-  const { label, mimeType, binary } = EXERCISE_EXPORT_FORMATS[format];
-  const bytes = await polarApiDownload(`/exercises/${exerciseId}/${format}`, accessToken, mimeType);
+  const { label, accept, mimeType, binary } = EXERCISE_EXPORT_FORMATS[format];
+  const id = encodeURIComponent(exerciseId);
+  const bytes = await polarApiDownload(`/exercises/${id}/${format}`, accessToken, accept);
 
   if (!bytes) {
     return { content: [{ type: "text", text: `No ${label} data is available for exercise ${exerciseId}.` }] };
   }
+
   if (!binary) {
-    return { content: [{ type: "text", text: new TextDecoder().decode(bytes) }] };
+    if (bytes.length <= MAX_EXPORT_BYTES) {
+      return { content: [{ type: "text", text: new TextDecoder().decode(bytes) }] };
+    }
+    // Cut on a byte boundary; a split UTF-8 character at the end decodes to U+FFFD.
+    const head = new TextDecoder().decode(bytes.subarray(0, MAX_EXPORT_BYTES));
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${label} file for exercise ${exerciseId} is ${bytes.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes, so the XML below is incomplete.`,
+        },
+        { type: "text", text: head },
+      ],
+    };
+  }
+
+  // A truncated FIT file is unreadable, so a too-large one is not attached at all.
+  if (bytes.length > MAX_EXPORT_BYTES) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${label} file for exercise ${exerciseId} is ${bytes.length} bytes, over the ${MAX_EXPORT_BYTES}-byte limit for tool results, so it is not attached. Use get_exercise with samples for the data instead.`,
+        },
+      ],
+    };
   }
   return {
     content: [
       { type: "text", text: `${label} file for exercise ${exerciseId} (${bytes.length} bytes), attached as a base64 resource.` },
       {
         type: "resource",
-        resource: { uri: `polar://exercises/${exerciseId}/${format}`, mimeType, blob: toBase64(bytes) },
+        resource: { uri: `polar://exercises/${id}/${format}`, mimeType, blob: toBase64(bytes) },
       },
     ],
   };
@@ -354,7 +391,7 @@ export const POLAR_TOOLS = {
   get_exercise_fit: {
     name: "get_exercise_fit",
     description:
-      "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps. FIT is binary, so the file is returned as a base64-encoded resource.",
+      "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps. FIT is binary, so the file is returned as a base64-encoded resource; files over 100 KB are not attached.",
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -362,7 +399,7 @@ export const POLAR_TOOLS = {
   get_exercise_tcx: {
     name: "get_exercise_tcx",
     description:
-      "Download exercise data in TCX format. TCX (Training Center XML) is compatible with many fitness platforms like Garmin Connect and Strava.",
+      "Download exercise data in TCX format. TCX (Training Center XML) is compatible with many fitness platforms like Garmin Connect and Strava. Files over 100 KB are truncated.",
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -370,7 +407,7 @@ export const POLAR_TOOLS = {
   get_exercise_gpx: {
     name: "get_exercise_gpx",
     description:
-      "Download exercise GPS route in GPX format. GPX (GPS Exchange Format) contains the route/track data and can be used with mapping applications.",
+      "Download exercise GPS route in GPX format. GPX (GPS Exchange Format) contains the route/track data and can be used with mapping applications. Files over 100 KB are truncated.",
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -403,6 +440,11 @@ export const POLAR_TOOLS = {
     },
   },
 } satisfies Record<string, PolarToolDefinition>;
+
+/** Encode a tool argument used as a URL path segment, so it can't change the path. */
+function pathSegment(value: unknown): string {
+  return encodeURIComponent(String(value));
+}
 
 /**
  * Execute a Polar tool
@@ -437,7 +479,7 @@ export async function executePolarTool(
         if (args.samples) params.append("samples", "true");
         if (args.zones) params.append("zones", "true");
         const queryString = params.toString();
-        const endpoint = `/exercises/${args.exerciseId}${queryString ? `?${queryString}` : ""}`;
+        const endpoint = `/exercises/${pathSegment(args.exerciseId)}${queryString ? `?${queryString}` : ""}`;
         result = await polarApiRequest(endpoint, accessToken);
         break;
       }
@@ -445,7 +487,7 @@ export async function executePolarTool(
       case "get_nightly_recharge": {
         let endpoint = "/users/nightly-recharge";
         if (args.date) {
-          endpoint = `/users/nightly-recharge/${args.date}`;
+          endpoint = `/users/nightly-recharge/${pathSegment(args.date)}`;
         }
         result = await polarApiRequest(endpoint, accessToken);
         break;
@@ -454,7 +496,7 @@ export async function executePolarTool(
       case "get_sleep": {
         let endpoint = "/users/sleep";
         if (args.date) {
-          endpoint = `/users/sleep/${args.date}`;
+          endpoint = `/users/sleep/${pathSegment(args.date)}`;
         }
         result = await polarApiRequest(endpoint, accessToken);
         break;
@@ -463,7 +505,7 @@ export async function executePolarTool(
       case "get_daily_activity": {
         let endpoint = "/users/activities";
         if (args.date) {
-          endpoint = `/users/activities/${args.date}`;
+          endpoint = `/users/activities/${pathSegment(args.date)}`;
         }
         result = await polarApiRequest(endpoint, accessToken);
         break;
@@ -524,7 +566,7 @@ export async function executePolarTool(
       }
 
       case "get_continuous_heart_rate": {
-        const endpoint = `/users/continuous-heart-rate/${args.date}`;
+        const endpoint = `/users/continuous-heart-rate/${pathSegment(args.date)}`;
         result = await polarApiRequest(endpoint, accessToken);
         break;
       }
@@ -541,7 +583,7 @@ export async function executePolarTool(
       case "get_cardio_load": {
         let endpoint = "/users/cardio-load";
         if (args.date) {
-          endpoint = `/users/cardio-load/${args.date}`;
+          endpoint = `/users/cardio-load/${pathSegment(args.date)}`;
         }
         result = await polarApiRequest(endpoint, accessToken);
         break;
@@ -557,7 +599,7 @@ export async function executePolarTool(
       }
 
       case "get_cardio_load_history": {
-        const endpoint = `/users/cardio-load/period/${args.period_type}/${args.count}`;
+        const endpoint = `/users/cardio-load/period/${pathSegment(args.period_type)}/${pathSegment(args.count)}`;
         result = await polarApiRequest(endpoint, accessToken);
         break;
       }
@@ -565,7 +607,7 @@ export async function executePolarTool(
       case "get_activity_samples": {
         let endpoint = "/users/activities/samples";
         if (args.date) {
-          endpoint = `/users/activities/samples/${args.date}`;
+          endpoint = `/users/activities/samples/${pathSegment(args.date)}`;
         }
         result = await polarApiRequest(endpoint, accessToken);
         break;

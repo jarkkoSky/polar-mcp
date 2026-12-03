@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_EXPORT_BYTES,
   POLAR_TOOLS,
   POLAR_TOKEN_URL,
   executePolarTool,
@@ -106,6 +107,15 @@ describe("executePolarTool", () => {
     expect(parse(result)).toEqual({ method: "GET", path, auth: `Bearer ${TOKEN}` });
   });
 
+  it.each([
+    ["get_exercise", { exerciseId: "a/b?c" }, "/exercises/a%2Fb%3Fc"],
+    ["get_sleep", { date: "../activities" }, "/users/sleep/..%2Factivities"],
+    ["get_cardio_load_history", { period_type: "days", count: "1/x" }, "/users/cardio-load/period/days/1%2Fx"],
+  ])("%s URL-encodes path arguments", async (tool, args, path) => {
+    await executePolarTool(tool, args, TOKEN, USER_ID);
+    expect(fetchMock.mock.calls[0][0]).toBe(`https://www.polaraccesslink.com/v3${path}`);
+  });
+
   it("get_physical_info runs the full transaction flow and commits it", async () => {
     const result = await executePolarTool("get_physical_info", {}, TOKEN, USER_ID);
     expect(parse(result)).toEqual(PHYSICAL_INFO);
@@ -155,14 +165,14 @@ describe("executePolarTool", () => {
 
 describe("polarApiDownload", () => {
   it("asks for the given media type and returns the raw bytes", async () => {
-    const bytes = await polarApiDownload("/exercises/abc/fit", TOKEN, EXPORTS.fit.mimeType);
+    const bytes = await polarApiDownload("/exercises/abc/fit", TOKEN, EXPORTS.fit.accept);
     expect(bytes).toEqual(EXPORTS.fit.body);
     const [, init] = fetchMock.mock.calls[0];
-    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}`, Accept: EXPORTS.fit.mimeType });
+    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}`, Accept: EXPORTS.fit.accept });
   });
 
   it("returns null when Polar has no file", async () => {
-    await expect(polarApiDownload(`/exercises/${EMPTY_EXERCISE_ID}/gpx`, TOKEN, EXPORTS.gpx.mimeType)).resolves.toBeNull();
+    await expect(polarApiDownload(`/exercises/${EMPTY_EXERCISE_ID}/gpx`, TOKEN, EXPORTS.gpx.accept)).resolves.toBeNull();
   });
 
   it("throws on HTTP errors, e.g. the wrong media type", async () => {
@@ -185,18 +195,56 @@ describe("exercise exports", () => {
       type: "resource",
       resource: {
         uri: "polar://exercises/abc/fit",
-        mimeType: "application/octet-stream",
+        mimeType: "application/vnd.ant.fit",
         blob: Buffer.from(EXPORTS.fit.body).toString("base64"),
       },
     });
   });
 
-  it("encodes large FIT files correctly", async () => {
-    const big = new Uint8Array(200_000).map((_, i) => (i * 31) % 256);
+  it("requests FIT with Accept */* (as in Polar's OpenAPI spec)", async () => {
+    await executePolarTool("get_exercise_fit", { exerciseId: "abc" }, TOKEN);
+    expect(fetchMock.mock.calls[0][1].headers.Accept).toBe("*/*");
+  });
+
+  it("base64-encodes FIT files spanning several encoding chunks", async () => {
+    const big = new Uint8Array(MAX_EXPORT_BYTES).map((_, i) => (i * 31) % 256);
     fetchMock.mockResolvedValueOnce(new Response(big));
     const result = await executePolarTool("get_exercise_fit", { exerciseId: "abc" }, TOKEN);
     const resource = (result.content[1] as { resource: { blob: string } }).resource;
     expect(Buffer.from(resource.blob, "base64")).toEqual(Buffer.from(big));
+  });
+
+  it("does not attach FIT files over the size limit", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(MAX_EXPORT_BYTES + 1)));
+    const result = await executePolarTool("get_exercise_fit", { exerciseId: "abc" }, TOKEN);
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toHaveLength(1);
+    expect(textOf(result)).toBe(
+      `FIT file for exercise abc is ${MAX_EXPORT_BYTES + 1} bytes, over the ${MAX_EXPORT_BYTES}-byte limit for tool results, so it is not attached. Use get_exercise with samples for the data instead.`
+    );
+  });
+
+  it("truncates TCX/GPX over the size limit and says so", async () => {
+    const xml = "<gpx>" + "x".repeat(MAX_EXPORT_BYTES) + "</gpx>";
+    fetchMock.mockResolvedValueOnce(new Response(xml));
+    const result = await executePolarTool("get_exercise_gpx", { exerciseId: "abc" }, TOKEN);
+    expect(textOf(result, 0)).toBe(
+      `GPX file for exercise abc is ${xml.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes, so the XML below is incomplete.`
+    );
+    expect(textOf(result, 1)).toBe(xml.slice(0, MAX_EXPORT_BYTES));
+  });
+
+  it("returns TCX/GPX at exactly the size limit in full", async () => {
+    const xml = "x".repeat(MAX_EXPORT_BYTES);
+    fetchMock.mockResolvedValueOnce(new Response(xml));
+    const result = await executePolarTool("get_exercise_tcx", { exerciseId: "abc" }, TOKEN);
+    expect(result.content).toEqual([{ type: "text", text: xml }]);
+  });
+
+  it("URL-encodes the exercise ID so it can't change the request path", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await executePolarTool("get_exercise_gpx", { exerciseId: "../users/1" }, TOKEN);
+    expect(fetchMock.mock.calls[0][0]).toBe("https://www.polaraccesslink.com/v3/exercises/..%2Fusers%2F1/gpx");
   });
 
   it.each(["fit", "tcx", "gpx"] as const)("get_exercise_%s explains when there is no file", async (format) => {
