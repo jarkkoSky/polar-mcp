@@ -3,6 +3,9 @@
  * Shared between local and remote MCP server
  */
 
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
 export const POLAR_API_BASE = "https://www.polaraccesslink.com/v3";
 export const POLAR_AUTH_URL = "https://flow.polar.com/oauth2/authorization";
 export const POLAR_TOKEN_URL = "https://polarremote.com/v2/oauth2/token";
@@ -102,38 +105,29 @@ export async function registerPolarUser(
 }
 
 /**
- * Tool definitions for Polar MCP Server
+ * Tool definitions for Polar MCP Server.
+ * `inputSchema` is a zod shape, as McpServer.registerTool expects.
  */
+export interface PolarToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: z.ZodRawShape;
+}
+
 export const POLAR_TOOLS = {
   get_user_info: {
     name: "get_user_info",
     description:
       "Get information about the registered Polar user including name, weight, height, birthdate, and other profile data",
-    inputSchema: {
-      type: "object" as const,
-      properties: {},
-      required: [],
-    },
+    inputSchema: {},
   },
   get_exercises: {
     name: "get_exercises",
     description:
       "Get exercise data from Polar. Returns exercises from the last 30 days. Can include detailed samples (heart rate, speed, distance, etc.) and training zones for deeper analysis.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        samples: {
-          type: "boolean",
-          description:
-            "Include detailed sample data (heart rate, speed, cadence, altitude, distance, temperature). Useful for detailed training analysis.",
-        },
-        zones: {
-          type: "boolean",
-          description:
-            "Include heart rate zone information showing time spent in each training zone.",
-        },
-      },
-      required: [],
+      samples: z.boolean().optional().describe("Include detailed sample data (heart rate, speed, cadence, altitude, distance, temperature). Useful for detailed training analysis."),
+      zones: z.boolean().optional().describe("Include heart rate zone information showing time spent in each training zone."),
     },
   },
   get_exercise: {
@@ -141,22 +135,9 @@ export const POLAR_TOOLS = {
     description:
       "Get detailed data for a specific exercise by ID. Can include samples and zones for detailed analysis.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        exerciseId: {
-          type: "string",
-          description: "The exercise ID to retrieve",
-        },
-        samples: {
-          type: "boolean",
-          description: "Include detailed sample data (heart rate, speed, etc.)",
-        },
-        zones: {
-          type: "boolean",
-          description: "Include heart rate zone information",
-        },
-      },
-      required: ["exerciseId"],
+      exerciseId: z.string().describe("The exercise ID to retrieve"),
+      samples: z.boolean().optional().describe("Include detailed sample data (heart rate, speed, etc.)"),
+      zones: z.boolean().optional().describe("Include heart rate zone information"),
     },
   },
   get_nightly_recharge: {
@@ -164,15 +145,7 @@ export const POLAR_TOOLS = {
     description:
       "Get Nightly Recharge data which measures overnight recovery. Includes ANS charge (Autonomic Nervous System recovery status), HRV data (heart rate variability during sleep), breathing rate, and overall recovery assessment. Data from the last 28 days is available.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Specific date to get nightly recharge data for (YYYY-MM-DD format). If not provided, returns available data.",
-        },
-      },
-      required: [],
+      date: z.string().optional().describe("Specific date to get nightly recharge data for (YYYY-MM-DD format). If not provided, returns available data."),
     },
   },
   get_sleep: {
@@ -180,15 +153,7 @@ export const POLAR_TOOLS = {
     description:
       "Get sleep tracking data including sleep stages (deep, light, REM), sleep score, sleep duration, interruptions, and sleep quality metrics. Provides comprehensive sleep analysis.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Specific date to get sleep data for (YYYY-MM-DD format). If not provided, returns available sleep data.",
-        },
-      },
-      required: [],
+      date: z.string().optional().describe("Specific date to get sleep data for (YYYY-MM-DD format). If not provided, returns available sleep data."),
     },
   },
   get_daily_activity: {
@@ -196,41 +161,21 @@ export const POLAR_TOOLS = {
     description:
       "Get daily activity summary including steps, calories burned, active time, activity goal progress, and activity classification throughout the day.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Specific date to get activity data for (YYYY-MM-DD format). If not provided, returns available activity data.",
-        },
-      },
-      required: [],
+      date: z.string().optional().describe("Specific date to get activity data for (YYYY-MM-DD format). If not provided, returns available activity data."),
     },
   },
   get_physical_info: {
     name: "get_physical_info",
     description:
       "Get physical information and body metrics including weight, height, maximum heart rate, resting heart rate, VO2max, and other physical characteristics.",
-    inputSchema: {
-      type: "object" as const,
-      properties: {},
-      required: [],
-    },
+    inputSchema: {},
   },
   get_continuous_heart_rate: {
     name: "get_continuous_heart_rate",
     description:
       "Get continuous heart rate data recorded throughout the day. Returns 5-minute interval heart rate samples. Requires heart rate tracking to be enabled on the Polar device.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Date to get heart rate data for (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["date"],
+      date: z.string().describe("Date to get heart rate data for (YYYY-MM-DD format). Required."),
     },
   },
   get_continuous_heart_rate_range: {
@@ -238,18 +183,8 @@ export const POLAR_TOOLS = {
     description:
       "Get continuous heart rate data for a date range. Returns 5-minute interval heart rate samples for each day in the range.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
   get_cardio_load: {
@@ -257,15 +192,7 @@ export const POLAR_TOOLS = {
     description:
       "Get cardio load (training impulse/TRIMP) data measuring cardiovascular strain from training. Shows acute load, chronic load, and load status.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Specific date to get cardio load for (YYYY-MM-DD format). If not provided, returns recent cardio load data.",
-        },
-      },
-      required: [],
+      date: z.string().optional().describe("Specific date to get cardio load for (YYYY-MM-DD format). If not provided, returns recent cardio load data."),
     },
   },
   get_cardio_load_range: {
@@ -273,18 +200,8 @@ export const POLAR_TOOLS = {
     description:
       "Get cardio load data for a date range. Returns training load metrics for each day in the specified period.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
   get_cardio_load_history: {
@@ -292,19 +209,8 @@ export const POLAR_TOOLS = {
     description:
       "Get historical cardio load data aggregated by days or months. Useful for long-term training load analysis.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        period_type: {
-          type: "string",
-          enum: ["days", "months"],
-          description: "Period type for aggregation: 'days' or 'months'. Required.",
-        },
-        count: {
-          type: "number",
-          description: "Number of periods to retrieve (e.g., 30 days or 6 months). Required.",
-        },
-      },
-      required: ["period_type", "count"],
+      period_type: z.enum(["days", "months"]).describe("Period type for aggregation: 'days' or 'months'. Required."),
+      count: z.number().describe("Number of periods to retrieve (e.g., 30 days or 6 months). Required."),
     },
   },
   get_activity_samples: {
@@ -312,15 +218,7 @@ export const POLAR_TOOLS = {
     description:
       "Get detailed activity samples including step counts and activity zone data throughout the day. Returns intraday activity breakdown.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        date: {
-          type: "string",
-          description:
-            "Specific date to get activity samples for (YYYY-MM-DD format). If not provided, lists available dates with samples.",
-        },
-      },
-      required: [],
+      date: z.string().optional().describe("Specific date to get activity samples for (YYYY-MM-DD format). If not provided, lists available dates with samples."),
     },
   },
   get_activity_samples_range: {
@@ -328,18 +226,8 @@ export const POLAR_TOOLS = {
     description:
       "Get activity samples for a date range. Maximum range is 28 days, and from date cannot be older than 365 days.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
   get_sleepwise_alertness: {
@@ -347,19 +235,8 @@ export const POLAR_TOOLS = {
     description:
       "Get SleepWise alertness data showing predicted alertness levels throughout the day based on sleep patterns. Helps understand when you'll be most alert or tired.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description:
-            "Start date (YYYY-MM-DD format). If not provided, returns data from the last 28 days.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Optional.",
-        },
-      },
-      required: [],
+      from: z.string().optional().describe("Start date (YYYY-MM-DD format). If not provided, returns data from the last 28 days."),
+      to: z.string().optional().describe("End date (YYYY-MM-DD format). Optional."),
     },
   },
   get_sleepwise_circadian_bedtime: {
@@ -367,19 +244,8 @@ export const POLAR_TOOLS = {
     description:
       "Get SleepWise circadian bedtime recommendations based on your sleep patterns and circadian rhythm. Suggests optimal bedtime for better sleep quality.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description:
-            "Start date (YYYY-MM-DD format). If not provided, returns data from the last 28 days.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Optional.",
-        },
-      },
-      required: [],
+      from: z.string().optional().describe("Start date (YYYY-MM-DD format). If not provided, returns data from the last 28 days."),
+      to: z.string().optional().describe("End date (YYYY-MM-DD format). Optional."),
     },
   },
   get_body_temperature: {
@@ -387,18 +253,8 @@ export const POLAR_TOOLS = {
     description:
       "Get body temperature data from Elixir biosensing. Available on compatible Polar devices with temperature sensing capabilities.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Optional.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Optional.",
-        },
-      },
-      required: [],
+      from: z.string().optional().describe("Start date (YYYY-MM-DD format). Optional."),
+      to: z.string().optional().describe("End date (YYYY-MM-DD format). Optional."),
     },
   },
   get_skin_temperature: {
@@ -406,18 +262,8 @@ export const POLAR_TOOLS = {
     description:
       "Get sleep skin temperature data from Elixir biosensing. Measures skin temperature during sleep for recovery insights.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Optional.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Optional.",
-        },
-      },
-      required: [],
+      from: z.string().optional().describe("Start date (YYYY-MM-DD format). Optional."),
+      to: z.string().optional().describe("End date (YYYY-MM-DD format). Optional."),
     },
   },
   get_spo2: {
@@ -425,18 +271,8 @@ export const POLAR_TOOLS = {
     description:
       "Get SpO2 (blood oxygen saturation) test results from Elixir biosensing. Available on devices with SpO2 measurement capability.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Optional.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Optional.",
-        },
-      },
-      required: [],
+      from: z.string().optional().describe("Start date (YYYY-MM-DD format). Optional."),
+      to: z.string().optional().describe("End date (YYYY-MM-DD format). Optional."),
     },
   },
   get_exercise_fit: {
@@ -444,14 +280,7 @@ export const POLAR_TOOLS = {
     description:
       "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        exerciseId: {
-          type: "string",
-          description: "The exercise ID to download. Required.",
-        },
-      },
-      required: ["exerciseId"],
+      exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
   },
   get_exercise_tcx: {
@@ -459,14 +288,7 @@ export const POLAR_TOOLS = {
     description:
       "Download exercise data in TCX format. TCX (Training Center XML) is compatible with many fitness platforms like Garmin Connect and Strava.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        exerciseId: {
-          type: "string",
-          description: "The exercise ID to download. Required.",
-        },
-      },
-      required: ["exerciseId"],
+      exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
   },
   get_exercise_gpx: {
@@ -474,14 +296,7 @@ export const POLAR_TOOLS = {
     description:
       "Download exercise GPS route in GPX format. GPX (GPS Exchange Format) contains the route/track data and can be used with mapping applications.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        exerciseId: {
-          type: "string",
-          description: "The exercise ID to download. Required.",
-        },
-      },
-      required: ["exerciseId"],
+      exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
   },
   get_daily_activity_range: {
@@ -489,18 +304,8 @@ export const POLAR_TOOLS = {
     description:
       "Get daily activity data for a date range. Returns activity summaries including steps, calories, active time, and goal progress for each day in the range.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
   get_sleep_range: {
@@ -508,18 +313,8 @@ export const POLAR_TOOLS = {
     description:
       "Get sleep data for a date range. Returns sleep tracking data including sleep stages, sleep scores, duration, and quality metrics for each night in the range.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
   get_nightly_recharge_range: {
@@ -527,21 +322,11 @@ export const POLAR_TOOLS = {
     description:
       "Get Nightly Recharge data for a date range. Returns ANS charge, HRV, breathing rate, and recovery assessment for each night in the range.",
     inputSchema: {
-      type: "object" as const,
-      properties: {
-        from: {
-          type: "string",
-          description: "Start date (YYYY-MM-DD format). Required.",
-        },
-        to: {
-          type: "string",
-          description: "End date (YYYY-MM-DD format). Required.",
-        },
-      },
-      required: ["from", "to"],
+      from: z.string().describe("Start date (YYYY-MM-DD format). Required."),
+      to: z.string().describe("End date (YYYY-MM-DD format). Required."),
     },
   },
-};
+} satisfies Record<string, PolarToolDefinition>;
 
 /**
  * Execute a Polar tool
@@ -557,7 +342,7 @@ export async function executePolarTool(
 
     switch (toolName) {
       case "get_user_info":
-        if (!userId) throw new Error("User ID is required for get_user_info. Set POLAR_USER_ID environment variable.");
+        if (!userId) throw new Error("User ID is required for get_user_info. Set the POLAR_USER_ID environment variable (run `npm run auth` to get it).");
         result = await polarApiRequest(`/users/${userId}`, accessToken);
         break;
 
@@ -609,7 +394,7 @@ export async function executePolarTool(
       }
 
       case "get_physical_info": {
-        if (!userId) throw new Error("User ID is required for get_physical_info. Set POLAR_USER_ID environment variable.");
+        if (!userId) throw new Error("User ID is required for get_physical_info. Set the POLAR_USER_ID environment variable (run `npm run auth` to get it).");
         // Physical info requires the transaction model:
         // 1. Create transaction
         const txResponse = await polarApiRequest(
@@ -841,5 +626,36 @@ export async function executePolarTool(
       ],
       isError: true,
     };
+  }
+}
+
+export interface PolarCredentials {
+  accessToken: string;
+  userId?: string | number;
+}
+
+/**
+ * Register every Polar tool on an MCP server. `getCredentials` runs on each
+ * call; if it throws (e.g. a missing environment variable) the tool returns
+ * the error message instead of failing the request.
+ */
+export function registerPolarTools(server: McpServer, getCredentials: () => PolarCredentials): void {
+  for (const tool of Object.values(POLAR_TOOLS) as PolarToolDefinition[]) {
+    server.registerTool(
+      tool.name,
+      { description: tool.description, inputSchema: tool.inputSchema },
+      async (args: Record<string, unknown>) => {
+        let credentials: PolarCredentials;
+        try {
+          credentials = getCredentials();
+        } catch (error) {
+          return {
+            content: [{ type: "text" as const, text: `Error: ${error instanceof Error ? error.message : String(error)}` }],
+            isError: true,
+          };
+        }
+        return executePolarTool(tool.name, args, credentials.accessToken, credentials.userId);
+      }
+    );
   }
 }
