@@ -18,9 +18,6 @@ export const TOOL_CASES: ToolCase[] = [
   { tool: "get_exercises", args: { samples: false, zones: true }, path: "/exercises?zones=true" },
   { tool: "get_exercise", args: { exerciseId: "abc" }, path: "/exercises/abc" },
   { tool: "get_exercise", args: { exerciseId: "abc", samples: true }, path: "/exercises/abc?samples=true" },
-  { tool: "get_exercise_fit", args: { exerciseId: "abc" }, path: "/exercises/abc/fit" },
-  { tool: "get_exercise_tcx", args: { exerciseId: "abc" }, path: "/exercises/abc/tcx" },
-  { tool: "get_exercise_gpx", args: { exerciseId: "abc" }, path: "/exercises/abc/gpx" },
   { tool: "get_nightly_recharge", args: {}, path: "/users/nightly-recharge" },
   { tool: "get_nightly_recharge", args: { date: "2026-11-30" }, path: "/users/nightly-recharge/2026-11-30" },
   { tool: "get_nightly_recharge_range", args: { from: "2026-11-01", to: "2026-11-07" }, path: "/users/nightly-recharge?from=2026-11-01&to=2026-11-07" },
@@ -50,8 +47,20 @@ export const TOOL_CASES: ToolCase[] = [
   { tool: "get_spo2", args: { from: "2026-11-01", to: "2026-11-07" }, path: "/users/biosensing/spo2?from=2026-11-01&to=2026-11-07" },
 ];
 
+/** Tools that return files rather than JSON; tested separately. */
+export const EXPORT_TOOLS = ["get_exercise_fit", "get_exercise_tcx", "get_exercise_gpx"] as const;
+
 /** Every tool the servers are expected to expose. */
-export const ALL_TOOLS = [...new Set([...TOOL_CASES.map((c) => c.tool), "get_physical_info"])].sort();
+export const ALL_TOOLS = [...new Set([...TOOL_CASES.map((c) => c.tool), "get_physical_info", ...EXPORT_TOOLS])].sort();
+
+type Content = { type: string; text?: string; resource?: { uri: string; mimeType?: string; blob?: string; text?: string } };
+
+/** The text of a tool result's content item (fails clearly if it is not text). */
+export function textOf(result: { content: unknown }, index = 0): string {
+  const item = (result.content as Content[])[index];
+  if (item?.type !== "text" || item.text === undefined) throw new Error(`content[${index}] is not text: ${JSON.stringify(item)}`);
+  return item.text;
+}
 
 /**
  * Each tool's arguments as advertised to MCP clients: type, with `?` when

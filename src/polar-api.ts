@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 export const POLAR_API_BASE = "https://www.polaraccesslink.com/v3";
 export const POLAR_AUTH_URL = "https://flow.polar.com/oauth2/authorization";
@@ -46,6 +47,81 @@ export async function polarApiRequest(
   }
 
   return JSON.parse(text);
+}
+
+/**
+ * Download a file (FIT, TCX, GPX) from the Polar API. These endpoints only
+ * answer when asked for their own media type, and the body is not JSON.
+ * Returns null when Polar has no file for the exercise (empty response).
+ */
+export async function polarApiDownload(
+  endpoint: string,
+  accessToken: string,
+  accept: string
+): Promise<Uint8Array | null> {
+  const response = await fetch(`${POLAR_API_BASE}${endpoint}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: accept,
+    },
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `Polar API error (${response.status}): ${errorText || response.statusText}`
+    );
+  }
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return bytes.length ? bytes : null;
+}
+
+/** Media types Polar serves exercise exports as (see Polar's accesslink-example-python). */
+export const EXERCISE_EXPORT_FORMATS = {
+  fit: { label: "FIT", mimeType: "application/octet-stream", binary: true },
+  tcx: { label: "TCX", mimeType: "application/vnd.garmin.tcx+xml", binary: false },
+  gpx: { label: "GPX", mimeType: "application/gpx+xml", binary: false },
+} as const;
+
+type ExerciseExportFormat = keyof typeof EXERCISE_EXPORT_FORMATS;
+
+/** Base64 without Node's Buffer, so it also runs in Cloudflare Workers. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Fetch an exercise export. TCX and GPX are XML and returned as text; FIT is
+ * binary and returned as a base64 blob resource.
+ */
+async function exportExercise(
+  exerciseId: string,
+  format: ExerciseExportFormat,
+  accessToken: string
+): Promise<CallToolResult> {
+  const { label, mimeType, binary } = EXERCISE_EXPORT_FORMATS[format];
+  const bytes = await polarApiDownload(`/exercises/${exerciseId}/${format}`, accessToken, mimeType);
+
+  if (!bytes) {
+    return { content: [{ type: "text", text: `No ${label} data is available for exercise ${exerciseId}.` }] };
+  }
+  if (!binary) {
+    return { content: [{ type: "text", text: new TextDecoder().decode(bytes) }] };
+  }
+  return {
+    content: [
+      { type: "text", text: `${label} file for exercise ${exerciseId} (${bytes.length} bytes), attached as a base64 resource.` },
+      {
+        type: "resource",
+        resource: { uri: `polar://exercises/${exerciseId}/${format}`, mimeType, blob: toBase64(bytes) },
+      },
+    ],
+  };
 }
 
 /**
@@ -278,7 +354,7 @@ export const POLAR_TOOLS = {
   get_exercise_fit: {
     name: "get_exercise_fit",
     description:
-      "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps.",
+      "Download exercise data in FIT format. FIT (Flexible and Interoperable Data Transfer) is a standard format used by fitness devices and apps. FIT is binary, so the file is returned as a base64-encoded resource.",
     inputSchema: {
       exerciseId: z.string().describe("The exercise ID to download. Required."),
     },
@@ -336,7 +412,7 @@ export async function executePolarTool(
   args: Record<string, unknown>,
   accessToken: string,
   userId?: string | number
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+): Promise<CallToolResult> {
   try {
     let result: unknown;
 
@@ -564,23 +640,14 @@ export async function executePolarTool(
         break;
       }
 
-      case "get_exercise_fit": {
-        const endpoint = `/exercises/${args.exerciseId}/fit`;
-        result = await polarApiRequest(endpoint, accessToken);
-        break;
-      }
+      case "get_exercise_fit":
+        return await exportExercise(String(args.exerciseId), "fit", accessToken);
 
-      case "get_exercise_tcx": {
-        const endpoint = `/exercises/${args.exerciseId}/tcx`;
-        result = await polarApiRequest(endpoint, accessToken);
-        break;
-      }
+      case "get_exercise_tcx":
+        return await exportExercise(String(args.exerciseId), "tcx", accessToken);
 
-      case "get_exercise_gpx": {
-        const endpoint = `/exercises/${args.exerciseId}/gpx`;
-        result = await polarApiRequest(endpoint, accessToken);
-        break;
-      }
+      case "get_exercise_gpx":
+        return await exportExercise(String(args.exerciseId), "gpx", accessToken);
 
       case "get_daily_activity_range": {
         const params = new URLSearchParams();
