@@ -66,13 +66,15 @@ describe("worker MCP server", () => {
   });
 
   it("exercise exports reach the client as XML text and a base64 FIT resource", async () => {
-    const gpx = await call("get_exercise_gpx", { exerciseId: "abc" });
-    expect(gpx.content).toEqual([{ type: "text", text: EXPORTS.gpx.body }]);
+    for (const format of ["gpx", "tcx"] as const) {
+      const xml = await call(`get_exercise_${format}`, { exerciseId: "abc" });
+      expect(xml.content).toEqual([{ type: "text", text: EXPORTS[format].body }]);
+    }
 
     const fit = await call("get_exercise_fit", { exerciseId: "abc" });
     expect(fit.content[1]).toEqual({
       type: "resource",
-      resource: { uri: "polar://exercises/abc/fit", mimeType: EXPORTS.fit.mimeType, blob: Buffer.from(EXPORTS.fit.body).toString("base64") },
+      resource: { uri: "polar://exercises/abc/fit", mimeType: "application/vnd.ant.fit", blob: Buffer.from(EXPORTS.fit.body).toString("base64") },
     });
   });
 
