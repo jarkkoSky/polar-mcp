@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 # KV Namespace for OAuth state and tokens
 [[kv_namespaces]]
 binding = "OAUTH_KV"
-id = "1986c08548ae49278a3c6d93c36c38ec"
+id = "b65c45fd3d294280bf3d2798c0c87014"  # Replace after creating: npx wrangler kv namespace create OAUTH_KV
 
 # Durable Objects for MCP sessions
 [durable_objects]

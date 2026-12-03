@@ -24,6 +24,9 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
   });
 
   async init() {
+    if (!this.props) {
+      throw new Error("MCP session started without an authenticated Polar user");
+    }
     const accessToken = this.props.accessToken;
     const userId = this.props.userId;
 
@@ -696,13 +699,32 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
   }
 }
 
-export default new OAuthProvider({
-  apiHandlers: {
-    "/sse": MyMCP.serveSSE("/sse") as any,
-    "/mcp": MyMCP.serve("/mcp") as any,
+// Every token is bound to one canonical resource URL: <origin>/mcp. The origin
+// is taken from the hostname Cloudflare routed the request to, so the same
+// code works on workers.dev, a custom domain and `wrangler dev` without
+// hard-coding a URL. Providers are cached per origin for the isolate lifetime.
+const providers = new Map<string, OAuthProvider<Env>>();
+
+function providerFor(request: Request): OAuthProvider<Env> {
+  const origin = new URL(request.url).origin;
+  let provider = providers.get(origin);
+  if (!provider) {
+    provider = new OAuthProvider<Env>({
+      apiRoute: "/mcp",
+      apiHandler: MyMCP.serve("/mcp") as any,
+      defaultHandler: PolarHandler as any,
+      authorizeEndpoint: "/authorize",
+      tokenEndpoint: "/token",
+      clientRegistrationEndpoint: "/register",
+      resourceMetadata: { resource: `${origin}/mcp` },
+    });
+    providers.set(origin, provider);
+  }
+  return provider;
+}
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return providerFor(request).fetch(request, env, ctx);
   },
-  defaultHandler: PolarHandler as any,
-  authorizeEndpoint: "/authorize",
-  tokenEndpoint: "/token",
-  clientRegistrationEndpoint: "/register",
-});
+};

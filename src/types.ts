@@ -1,9 +1,10 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
-export interface Props {
+// A type alias (not an interface) so it satisfies Record<string, unknown>
+export type Props = {
   accessToken: string;
   userId: number;
-}
+};
 
 export interface Env {
   POLAR_CLIENT_ID: string;

@@ -1,15 +1,24 @@
+import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../types.js";
-import { POLAR_AUTH_URL } from "../polar-api.js";
+import { POLAR_AUTH_URL, POLAR_TOKEN_URL } from "../polar-api.js";
 
-const COOKIE_NAME = "mcp-polar-approved";
+/**
+ * Consent page. Everything in `details` except the redirect host originates
+ * from the client's own registration, so all of it is escaped.
+ */
+export function approvalDialogHtml(details: ConsentDescription, handle: string): string {
+  const name = escapeHtml(details.clientName);
+  const publisher = details.clientDomain
+    ? `Published by <strong>${escapeHtml(details.clientDomain)}</strong>.`
+    : "This application registered itself; its name is not verified.";
+  const loopbackWarning = details.redirectIsLoopback
+    ? `<p class="warn"><strong>This sends access to an app on your computer.</strong> Continue only if you just started connecting from it.</p>`
+    : "";
 
-export function renderApprovalDialog(
-  oauthReqInfo: { clientId: string; redirectUri: string },
-  stateKey: string
-): Response {
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html>
 <head>
+  <meta charset="utf-8">
   <title>Authorize - Polar MCP Server</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
@@ -20,10 +29,13 @@ export function renderApprovalDialog(
     .subtitle { color: #666; margin: 0 0 24px 0; }
     .info { background: #f8f9fa; border-radius: 8px; padding: 16px; margin: 16px 0; font-size: 14px; }
     .info dt { font-weight: 600; color: #333; }
-    .info dd { margin: 0 0 8px 0; color: #666; }
+    .info dd { margin: 0 0 8px 0; color: #666; overflow-wrap: anywhere; }
+    .warn { background: #fff4e5; border-radius: 8px; padding: 12px 16px; font-size: 14px; }
     .btn { display: inline-block; background: #d93636; color: white; padding: 12px 24px; border: none; border-radius: 8px; font-weight: 600; font-size: 16px; cursor: pointer; transition: background 0.2s; }
     .btn:hover { background: #b82e2e; }
-    .actions { margin-top: 24px; }
+    .btn.secondary { background: #e5e7eb; color: #333; }
+    .btn.secondary:hover { background: #d1d5db; }
+    .actions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
@@ -33,26 +45,25 @@ export function renderApprovalDialog(
 
     <dl class="info">
       <dt>Application</dt>
-      <dd>${escapeHtml(oauthReqInfo.clientId)}</dd>
-      <dt>Redirect URI</dt>
-      <dd>${escapeHtml(oauthReqInfo.redirectUri)}</dd>
+      <dd>${name}<br>${publisher}</dd>
+      <dt>Access will be sent to</dt>
+      <dd>${escapeHtml(details.redirectHost)}</dd>
     </dl>
+
+    ${loopbackWarning}
 
     <p>This will allow the application to read your Polar fitness data including exercises, sleep, heart rate, and recovery metrics.</p>
 
     <form method="POST" action="/authorize">
-      <input type="hidden" name="state_key" value="${escapeHtml(stateKey)}" />
+      <input type="hidden" name="handle" value="${escapeHtml(handle)}" />
       <div class="actions">
-        <button type="submit" name="action" value="approve" class="btn">Authorize with Polar</button>
+        <button type="submit" name="decision" value="approve" class="btn">Authorize with Polar</button>
+        <button type="submit" name="decision" value="deny" class="btn secondary">Deny</button>
       </div>
     </form>
   </div>
 </body>
 </html>`;
-
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
 }
 
 export function getUpstreamAuthorizeUrl(env: Env, callbackUrl: string, state: string): string {
@@ -71,7 +82,7 @@ export async function fetchPolarToken(
 ): Promise<{ access_token: string; x_user_id: number }> {
   const credentials = btoa(`${env.POLAR_CLIENT_ID}:${env.POLAR_CLIENT_SECRET}`);
 
-  const response = await fetch("https://polarremote.com/v2/oauth2/token", {
+  const response = await fetch(POLAR_TOKEN_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -93,25 +104,7 @@ export async function fetchPolarToken(
   return response.json() as Promise<{ access_token: string; x_user_id: number }>;
 }
 
-export function clientIdAlreadyApproved(request: Request, clientId: string): boolean {
-  const cookie = request.headers.get("Cookie") || "";
-  return cookie.includes(`${COOKIE_NAME}=${clientId}`);
-}
-
-export function setApprovalCookie(response: Response, clientId: string): Response {
-  const headers = new Headers(response.headers);
-  headers.append(
-    "Set-Cookie",
-    `${COOKIE_NAME}=${clientId}; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000; Path=/`
-  );
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
-}
-
-function escapeHtml(str: string): string {
+export function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

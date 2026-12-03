@@ -1,12 +1,16 @@
 import { Hono } from "hono";
+import {
+  AuthorizationError,
+  CimdFetchError,
+  authorizationErrorRedirect,
+} from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../types.js";
 import { registerPolarUser } from "../polar-api.js";
 import {
-  renderApprovalDialog,
+  approvalDialogHtml,
+  escapeHtml,
   getUpstreamAuthorizeUrl,
   fetchPolarToken,
-  clientIdAlreadyApproved,
-  setApprovalCookie,
 } from "./oauth-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -17,80 +21,62 @@ app.get("/", (c) => {
   return c.html(landingPageHtml(origin));
 });
 
-// GET /authorize - Parse OAuth request, show approval dialog or auto-redirect
+// GET /authorize - Validate the OAuth request and show the consent page.
+// beginConsent() binds the form handle to this browser with a __Host- cookie
+// and returns headers that forbid framing and caching.
 app.get("/authorize", async (c) => {
-  // Parse the OAuth authorization request (extracts clientId, redirectUri, state, PKCE, etc.)
-  const authRequest = await c.env.OAUTH_PROVIDER.parseAuthRequest(c.req.raw);
+  const oauth = c.env.OAUTH_PROVIDER;
+  const authRequest = await oauth.parseAuthRequest(c.req.raw);
+  const details = await oauth.describeConsent(authRequest);
+  const consent = await oauth.beginConsent(authRequest);
 
-  // Store the full AuthRequest in KV so we can retrieve it after the Polar callback
-  const stateKey = crypto.randomUUID();
-  await c.env.OAUTH_KV.put(
-    `auth_request:${stateKey}`,
-    JSON.stringify(authRequest),
-    { expirationTtl: 600 }
-  );
-
-  const oauthReqInfo = {
-    clientId: authRequest.clientId,
-    redirectUri: authRequest.redirectUri,
-  };
-
-  const alreadyApproved = clientIdAlreadyApproved(c.req.raw, authRequest.clientId);
-
-  if (alreadyApproved) {
-    return redirectToPolar(c, stateKey);
-  }
-
-  return renderApprovalDialog(oauthReqInfo, stateKey);
+  consent.headers.set("Content-Type", "text/html; charset=utf-8");
+  return new Response(approvalDialogHtml(details, consent.handle), {
+    headers: consent.headers,
+  });
 });
 
-// POST /authorize - Process approval form, redirect to Polar
+// POST /authorize - The user decided. Only an approval from the browser that
+// was shown the consent page starts the redirect to Polar.
 app.post("/authorize", async (c) => {
-  const formData = await c.req.formData();
-  const stateKey = formData.get("state_key") as string;
+  const oauth = c.env.OAUTH_PROVIDER;
+  const form = await c.req.formData();
+  const handle = String(form.get("handle") ?? "");
 
-  // Retrieve auth request to get client_id for the cookie
-  const authRequestStr = await c.env.OAUTH_KV.get(`auth_request:${stateKey}`);
-  if (!authRequestStr) {
-    return c.text("Session expired, please try again", 400);
+  if (form.get("decision") !== "approve") {
+    const denied = await oauth.denyConsent(c.req.raw, handle);
+    return new Response(null, { status: 302, headers: denied.headers });
   }
-  const authRequest = JSON.parse(authRequestStr);
 
-  const response = await redirectToPolar(c, stateKey);
-  return setApprovalCookie(response, authRequest.clientId);
+  const approved = await oauth.approveConsent(c.req.raw, handle);
+
+  // Creates the upstream `state`, stores the approved request server-side and
+  // binds it to this browser, so the callback cannot be replayed elsewhere.
+  const { state, headers } = await oauth.beginUpstream(approved.request, {
+    headers: approved.headers,
+  });
+
+  const callbackUrl = `${new URL(c.req.url).origin}/callback`;
+  headers.set("Location", getUpstreamAuthorizeUrl(c.env, callbackUrl, state));
+  return new Response(null, { status: 302, headers });
 });
 
 // GET /callback - Exchange Polar code for token, complete OAuth authorization
 app.get("/callback", async (c) => {
+  const oauth = c.env.OAUTH_PROVIDER;
+
+  // Throws unless `state` matches a pending request started in this browser
+  const { request: original, headers } = await oauth.finishUpstream(c.req.raw);
+
+  if (c.req.query("error")) {
+    headers.set("Location", authorizationErrorRedirect(original, "access_denied"));
+    return new Response(null, { status: 302, headers });
+  }
+
   const code = c.req.query("code");
-  const polarState = c.req.query("state");
-  const error = c.req.query("error");
-
-  if (error) {
-    return c.text(`OAuth Error: ${error}`, 400);
+  if (!code) {
+    return c.text("Missing code", 400);
   }
-
-  if (!code || !polarState) {
-    return c.text("Missing code or state", 400);
-  }
-
-  // Retrieve stored state (contains our stateKey for the AuthRequest)
-  const stateDataStr = await c.env.OAUTH_KV.get(`state:${polarState}`);
-  if (!stateDataStr) {
-    return c.text("Invalid or expired state", 400);
-  }
-  await c.env.OAUTH_KV.delete(`state:${polarState}`);
-
-  const stateData = JSON.parse(stateDataStr) as { stateKey: string };
-
-  // Retrieve the original AuthRequest
-  const authRequestStr = await c.env.OAUTH_KV.get(`auth_request:${stateData.stateKey}`);
-  if (!authRequestStr) {
-    return c.text("Auth session expired, please try again", 400);
-  }
-  await c.env.OAUTH_KV.delete(`auth_request:${stateData.stateKey}`);
-
-  const authRequest = JSON.parse(authRequestStr);
 
   // Exchange code for Polar access token
   const callbackUrl = `${new URL(c.req.url).origin}/callback`;
@@ -99,40 +85,44 @@ app.get("/callback", async (c) => {
   // Register user with Polar AccessLink (ignore if already registered)
   await registerPolarUser(tokenData.access_token, tokenData.x_user_id);
 
-  // Complete the OAuth authorization directly — no redirect workaround needed
-  const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
-    request: authRequest,
+  const { redirectTo } = await oauth.completeAuthorization({
+    request: original,
     userId: String(tokenData.x_user_id),
     metadata: {
       label: `Polar User ${tokenData.x_user_id}`,
     },
-    scope: authRequest.scope || [],
+    scope: original.scope,
     props: {
       accessToken: tokenData.access_token,
       userId: tokenData.x_user_id,
     },
   });
 
-  return Response.redirect(redirectTo, 302);
+  headers.set("Location", redirectTo);
+  return new Response(null, { status: 302, headers });
 });
 
-// Helper: Store stateKey and redirect to Polar OAuth
-async function redirectToPolar(c: any, stateKey: string) {
-  const url = new URL(c.req.url);
-
-  const callbackState = crypto.randomUUID();
-  await c.env.OAUTH_KV.put(
-    `state:${callbackState}`,
-    JSON.stringify({ stateKey }),
-    { expirationTtl: 600 }
-  );
-
-  const callbackUrl = `${url.origin}/callback`;
-  const upstreamUrl = getUpstreamAuthorizeUrl(c.env, callbackUrl, callbackState);
-  return c.redirect(upstreamUrl);
-}
+// Authorization failures: redirect to the client only when the library has
+// validated its redirect URI; otherwise render locally and never redirect.
+app.onError((error, c) => {
+  if (error instanceof AuthorizationError && error.redirectTo) {
+    return c.redirect(error.redirectTo, 302);
+  }
+  if (error instanceof AuthorizationError) {
+    return c.text(
+      `${error.description} Please start the connection again from your MCP client.`,
+      400
+    );
+  }
+  if (error instanceof CimdFetchError) {
+    return c.text("This application could not be verified.", 400);
+  }
+  console.error("Unhandled error in auth handler:", error instanceof Error ? error.message : error);
+  return c.text("Internal error", 500);
+});
 
 function landingPageHtml(origin: string): string {
+  const safeOrigin = escapeHtml(origin);
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -182,7 +172,7 @@ function landingPageHtml(origin: string): string {
     <h2>How it works</h2>
     <ol>
       <li>In Claude, go to <strong>Settings → Integrations → Add MCP Server</strong></li>
-      <li>Enter the URL: <code>${origin}/mcp</code></li>
+      <li>Enter the URL: <code>${safeOrigin}/mcp</code></li>
       <li>Claude will open an authorization window — log in with your Polar account</li>
       <li>Start chatting about your fitness data!</li>
     </ol>

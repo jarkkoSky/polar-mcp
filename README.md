@@ -2,14 +2,7 @@
 
 An MCP (Model Context Protocol) server for the Polar AccessLink API. Connect your Polar fitness data to Claude AI - access workouts, sleep analysis, recovery metrics, heart rate data, and more.
 
-## Quick Start (Public Instance)
-
-**No setup required!** Use our hosted instance:
-
-1. In Claude: **Settings → Integrations → Add MCP Server**
-2. Enter the URL: `https://polar-mcp-server.n-neuhaeusel.workers.dev/mcp`
-3. Claude will open an authorization window — log in with your Polar account
-4. Start chatting about your fitness data!
+This is a self-hosted fork of [NelsonNew/polar-mcp-server](https://github.com/NelsonNew/polar-mcp-server) with a hardened OAuth consent flow and updated dependencies. There is no shared public instance: deploy it to your own Cloudflare account (see [Self-Hosting](#self-hosting)) so your Polar token stays under your control.
 
 ## Features
 
@@ -65,8 +58,8 @@ Want to run your own instance? Two deployment options available:
 
 ```bash
 # Clone and install
-git clone https://github.com/NelsonNew/polar-mcp-server.git
-cd polar-mcp-server
+git clone https://github.com/jarkkoSky/polar-mcp.git
+cd polar-mcp
 npm install
 
 # Create KV namespace
@@ -90,8 +83,8 @@ https://YOUR-WORKER.workers.dev/callback
 
 ```bash
 # Clone and build
-git clone https://github.com/NelsonNew/polar-mcp-server.git
-cd polar-mcp-server
+git clone https://github.com/jarkkoSky/polar-mcp.git
+cd polar-mcp
 npm install && npm run build
 
 # Get access token
@@ -109,7 +102,8 @@ Add to Claude Desktop config (`~/Library/Application Support/Claude/claude_deskt
       "command": "node",
       "args": ["/path/to/polar-mcp-server/dist/index.js"],
       "env": {
-        "POLAR_ACCESS_TOKEN": "your_access_token"
+        "POLAR_ACCESS_TOKEN": "your_access_token",
+        "POLAR_USER_ID": "your_user_id"
       }
     }
   }
@@ -146,10 +140,10 @@ All tools use the [Polar AccessLink API v3](https://www.polar.com/accesslink-api
 
 ## Privacy
 
-- Your Polar credentials are never stored
-- OAuth tokens are managed securely by the Cloudflare Workers OAuth provider
+- Your Polar password is never seen by the server; login happens at Polar
+- Your Polar access token is stored encrypted in your own Cloudflare KV namespace by the Workers OAuth provider
 - Each user gets their own isolated MCP session
-- No fitness data is logged or stored on our servers
+- The server does not log or store fitness data; it is fetched from Polar per request
 
 ## Contributing
 
