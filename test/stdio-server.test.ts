@@ -1,0 +1,72 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { PHYSICAL_INFO } from "./helpers/fake-polar.mjs";
+import { ALL_TOOLS, TOOL_CASES, USER_ID } from "./helpers/tool-cases.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const TOKEN = "stdio-token";
+
+/** Starts the real stdio server with fetch replaced by the fake Polar API. */
+async function startServer(env: Record<string, string>) {
+  const baseEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith("POLAR_"))
+  ) as Record<string, string>;
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", "--import", "./test/helpers/fake-polar.mjs", "src/index.ts"],
+    cwd: root,
+    env: { ...baseEnv, FAKE_POLAR_PRELOAD: "1", ...env },
+    stderr: "ignore",
+  });
+  const client = new Client({ name: "test", version: "1.0.0" });
+  await client.connect(transport);
+  return client;
+}
+
+type Result = { content: Array<{ text: string }>; isError?: boolean };
+
+describe("stdio MCP server", () => {
+  let client: Client;
+  const call = async (name: string, args: Record<string, unknown> = {}) =>
+    (await client.callTool({ name, arguments: args })) as Result;
+
+  beforeAll(async () => {
+    client = await startServer({ POLAR_ACCESS_TOKEN: TOKEN, POLAR_USER_ID: String(USER_ID) });
+  }, 30_000);
+  afterAll(() => client?.close());
+
+  it("exposes every Polar tool", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(ALL_TOOLS);
+  });
+
+  it.each(TOOL_CASES)("$tool $args -> $path", async ({ tool, args, path }) => {
+    const result = await call(tool, args);
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toEqual({ method: "GET", path, auth: `Bearer ${TOKEN}` });
+  });
+
+  it("get_physical_info returns the physical information from the transaction", async () => {
+    expect(JSON.parse((await call("get_physical_info")).content[0].text)).toEqual(PHYSICAL_INFO);
+  });
+});
+
+describe("stdio MCP server without credentials", () => {
+  let client: Client;
+  beforeAll(async () => {
+    client = await startServer({});
+  }, 30_000);
+  afterAll(() => client?.close());
+
+  it("still starts, and explains which variable is missing", async () => {
+    const tokenless = (await client.callTool({ name: "get_sleep", arguments: {} })) as Result;
+    expect(tokenless.isError).toBe(true);
+    expect(tokenless.content[0].text).toContain("POLAR_ACCESS_TOKEN environment variable is required");
+
+    const userless = (await client.callTool({ name: "get_user_info", arguments: {} })) as Result;
+    expect(userless.isError).toBe(true);
+    expect(userless.content[0].text).toContain("POLAR_USER_ID environment variable is required");
+  });
+});

@@ -149,6 +149,14 @@ All tools use the [Polar AccessLink API v3](https://www.polar.com/accesslink-api
 
 Contributions welcome! Please open an issue or PR.
 
+### Running tests
+
+```bash
+npm test
+```
+
+Tests use [Vitest](https://vitest.dev) and never call the real Polar API: `test/helpers/fake-polar.mjs` stands in for it. They cover the API client, the OAuth consent/callback flow of the Worker, and both MCP servers (stdio and Worker). Each tool's expected Polar endpoint is listed once in `test/helpers/tool-cases.ts` and checked against all three tool implementations, so when you add or change a tool, update that table.
+
 ## License
 
 MIT

@@ -14,7 +14,9 @@
     "auth": "tsx src/auth.ts",
     "deploy": "wrangler deploy",
     "dev:worker": "wrangler dev",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "keywords": [
     "mcp",
@@ -42,6 +44,7 @@
     "@types/node": "^24.10.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
     "wrangler": "^4.170.0"
   },
   "engines": {
