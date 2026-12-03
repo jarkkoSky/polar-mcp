@@ -96,12 +96,34 @@ export const EXERCISE_EXPORT_FORMATS = {
 export const MAX_EXPORT_BYTES = 50_000;
 const MAX_EXPORT_LABEL = `${MAX_EXPORT_BYTES / 1000} KB`;
 
-/** Polar's spec describes TCX as gzipped; undo it if the bytes are a gzip stream. */
-async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
-  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
-  // Copy into a plain ArrayBuffer-backed array, which Blob accepts.
-  const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/**
+ * An export's XML bytes, keeping at most `keep` of them, plus its full size.
+ * Polar's spec describes TCX as gzipped: a body that is still a gzip stream
+ * after fetch (which already handles Content-Encoding) is unpacked here,
+ * counting rather than holding everything past `keep`, so a large file
+ * doesn't have to fit in memory.
+ */
+async function readXml(bytes: Uint8Array, keep: number): Promise<{ data: Uint8Array; size: number }> {
+  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+    return { data: bytes.subarray(0, keep), size: bytes.length };
+  }
+  const kept = new Uint8Array(keep);
+  let size = 0;
+  try {
+    // Copy into a plain ArrayBuffer-backed array, which Blob accepts.
+    const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const reader = stream.getReader();
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      if (size < keep) kept.set(chunk.value.subarray(0, keep - size), size);
+      size += chunk.value.length;
+    }
+  } catch (error) {
+    // Node reports gzip errors as a TypeError with an empty message and the
+    // reason in `cause`.
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    throw new Error(`Could not un-gzip the file from Polar: ${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+  return { data: kept.subarray(0, Math.min(size, keep)), size };
 }
 
 type ExerciseExportFormat = keyof typeof EXERCISE_EXPORT_FORMATS;
@@ -133,18 +155,20 @@ async function exportExercise(
   }
 
   if (!binary) {
-    const xml = await gunzipIfNeeded(bytes);
-    if (xml.length <= MAX_EXPORT_BYTES) {
-      return { content: [{ type: "text", text: new TextDecoder().decode(xml) }] };
+    // Keep one byte past the limit, which is enough to tell whether it's over.
+    const { data, size } = await readXml(bytes, MAX_EXPORT_BYTES + 1);
+    if (size <= MAX_EXPORT_BYTES) {
+      return { content: [{ type: "text", text: new TextDecoder().decode(data) }] };
     }
     // `stream: true` drops a multi-byte character split by the cut instead of
-    // turning it into U+FFFD, so the text is at most MAX_EXPORT_BYTES of UTF-8.
-    const head = new TextDecoder().decode(xml.subarray(0, MAX_EXPORT_BYTES), { stream: true });
+    // turning it into U+FFFD.
+    const head = new TextDecoder().decode(data.subarray(0, MAX_EXPORT_BYTES), { stream: true });
+    const shown = new TextEncoder().encode(head).length;
     return {
       content: [
         {
           type: "text",
-          text: `${label} file for exercise ${exerciseId} is ${xml.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes, so the XML below is incomplete.`,
+          text: `${label} file for exercise ${exerciseId} is ${size} bytes; showing only the first ${shown} bytes, so the XML below is incomplete.`,
         },
         { type: "text", text: head },
       ],

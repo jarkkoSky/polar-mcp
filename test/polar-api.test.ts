@@ -254,6 +254,7 @@ describe("exercise exports", () => {
     const result = await executePolarTool("get_exercise_gpx", { exerciseId: "abc" }, TOKEN);
     const head = textOf(result, 1);
     expect(head).toBe("a".repeat(MAX_EXPORT_BYTES - 1));
+    expect(textOf(result, 0)).toContain(`showing only the first ${MAX_EXPORT_BYTES - 1} bytes`);
     expect(head).not.toContain("\uFFFD");
   });
 
@@ -269,6 +270,14 @@ describe("exercise exports", () => {
     const result = await executePolarTool("get_exercise_tcx", { exerciseId: "abc" }, TOKEN);
     expect(textOf(result, 0)).toContain(`is ${xml.length} bytes; showing only the first ${MAX_EXPORT_BYTES} bytes`);
     expect(textOf(result, 1)).toBe(xml.slice(0, MAX_EXPORT_BYTES));
+  });
+
+  it("explains a corrupt gzip body instead of an empty error", async () => {
+    const truncated = gzipSync("<TrainingCenterDatabase/>".repeat(100)).subarray(0, 30);
+    fetchMock.mockResolvedValueOnce(new Response(truncated));
+    const result = await executePolarTool("get_exercise_tcx", { exerciseId: "abc" }, TOKEN);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/^Error: Could not un-gzip the file from Polar: \S/);
   });
 
   it("returns TCX/GPX at exactly the size limit in full", async () => {
