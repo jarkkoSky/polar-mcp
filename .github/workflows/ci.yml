@@ -8,10 +8,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR runs, but never interrupt a run on main mid-deploy.
+# Cancel superseded PR runs. Runs on main each get their own group, so tests
+# for a new push never wait behind a deploy; deploys are serialised by the
+# deploy job's own concurrency group below.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -33,9 +35,9 @@ jobs:
 
       - run: npm test
 
-  # Deploys the Cloudflare Worker after tests pass on main. Needs repository
-  # (or "production" environment) secrets CLOUDFLARE_API_TOKEN and
-  # CLOUDFLARE_ACCOUNT_ID. POLAR_CLIENT_ID/SECRET stay in Cloudflare, set once
+  # Deploys the Cloudflare Worker after tests pass on main. Needs secrets
+  # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, ideally stored on the
+  # "production" environment. POLAR_CLIENT_ID/SECRET stay in Cloudflare, set once
   # with `wrangler secret put`; deploys don't touch them.
   deploy:
     needs: test
@@ -43,17 +45,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
+    # One deploy at a time; a running deploy is never cancelled.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      # Re-running an old run (or a queue of pushes) must not deploy an older
+      # commit over a newer one: only deploy if this commit is still main's tip.
+      - name: Check this is the latest commit on main
+        id: latest
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping deploy: $GITHUB_SHA is no longer the tip of main ($tip)."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.latest.outputs.deploy == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      - if: steps.latest.outputs.deploy == 'true'
+        run: npm ci
 
       - name: Deploy worker
+        if: steps.latest.outputs.deploy == 'true'
         run: npx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

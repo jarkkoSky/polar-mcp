@@ -81,12 +81,16 @@ https://YOUR-WORKER.workers.dev/callback
 
 #### Automatic deploys
 
-The `CI` GitHub Actions workflow deploys the worker on every push to `main`, after the tests pass. To enable it, add these repository secrets (Settings → Secrets and variables → Actions):
+The `CI` GitHub Actions workflow deploys the worker on every push to `main`, after the tests pass. The deploy job always runs on `main` and fails until these secrets exist:
 
 - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token created from the "Edit Cloudflare Workers" template
 - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account ID
 
-The deploy job runs in a GitHub environment named `production`, where you can add required reviewers if you want to approve each deploy. `POLAR_CLIENT_ID` and `POLAR_CLIENT_SECRET` stay in Cloudflare (set once with `wrangler secret put`); deploys don't change them.
+The job runs in a GitHub environment named `production` (created on the first run). Recommended setup, under Settings → Environments → `production`:
+- Add the two secrets there rather than as repository secrets, and limit the environment's deployment branches to `main`, so workflow runs on other branches can't read them.
+- Optionally add required reviewers to approve each deploy. Waiting deploys don't hold up tests for later pushes.
+
+Only one deploy runs at a time, and a deploy is skipped if its commit is no longer the latest on `main`, so re-running an old run can't roll production back. `POLAR_CLIENT_ID` and `POLAR_CLIENT_SECRET` stay in Cloudflare (set once with `wrangler secret put`); deploys don't change them.
 
 ### Option 2: Local (Claude Desktop)
 
