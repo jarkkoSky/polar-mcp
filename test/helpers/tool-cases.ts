@@ -1,7 +1,7 @@
 /**
  * The Polar endpoint each tool is expected to call, for given arguments.
- * Shared by the stdio server, worker and executePolarTool tests so the three
- * implementations cannot silently drift apart.
+ * Checked through executePolarTool directly and through both MCP servers, so
+ * the servers' wiring (schemas, credentials) is covered as well as routing.
  */
 export interface ToolCase {
   tool: string;

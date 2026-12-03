@@ -53,20 +53,30 @@ describe("stdio MCP server", () => {
   });
 });
 
-describe("stdio MCP server without credentials", () => {
-  let client: Client;
+describe("stdio MCP server with missing configuration", () => {
+  let noToken: Client;
+  let noUserId: Client;
   beforeAll(async () => {
-    client = await startServer({});
+    [noToken, noUserId] = await Promise.all([startServer({}), startServer({ POLAR_ACCESS_TOKEN: TOKEN })]);
   }, 30_000);
-  afterAll(() => client?.close());
+  afterAll(async () => {
+    await noToken?.close();
+    await noUserId?.close();
+  });
 
-  it("still starts, and explains which variable is missing", async () => {
-    const tokenless = (await client.callTool({ name: "get_sleep", arguments: {} })) as Result;
-    expect(tokenless.isError).toBe(true);
-    expect(tokenless.content[0].text).toContain("POLAR_ACCESS_TOKEN environment variable is required");
+  it("still starts, and explains that the access token is missing", async () => {
+    expect((await noToken.listTools()).tools).toHaveLength(ALL_TOOLS.length);
+    const result = (await noToken.callTool({ name: "get_sleep", arguments: {} })) as Result;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("POLAR_ACCESS_TOKEN environment variable is required");
+  });
 
-    const userless = (await client.callTool({ name: "get_user_info", arguments: {} })) as Result;
-    expect(userless.isError).toBe(true);
-    expect(userless.content[0].text).toContain("POLAR_USER_ID environment variable is required");
+  it("explains that the user ID is missing for tools that need it", async () => {
+    const result = (await noUserId.callTool({ name: "get_user_info", arguments: {} })) as Result;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Set the POLAR_USER_ID environment variable");
+
+    const unaffected = (await noUserId.callTool({ name: "get_sleep", arguments: {} })) as Result;
+    expect(unaffected.isError).toBeFalsy();
   });
 });
